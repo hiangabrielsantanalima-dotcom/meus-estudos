@@ -249,9 +249,11 @@ let token=null,tokenExp=0,tc=null,waiters=[];
 const gisLoaded=()=>new Promise(r=>{const c=()=>window.google?.accounts?.oauth2?r():setTimeout(c,100);c()});
 async function initTC(){await gisLoaded();if(!tc)tc=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPE,callback:()=>{}});return tc}
 function requestToken(prompt){return new Promise(async(res,rej)=>{const c=await initTC();
- c.callback=r=>{if(r.error){rej(r);return}token=r.access_token;tokenExp=Date.now()+(r.expires_in-120)*1000;try{localStorage.setItem('estudos-logado','1')}catch{};$('#relog').hidden=true;const w=waiters;waiters=[];w.forEach(f=>f());res(token)};
+ c.callback=r=>{if(r.error){rej(r);return}if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){rej({error:'sem_permissao_drive'});return}token=r.access_token;tokenExp=Date.now()+(r.expires_in-120)*1000;try{localStorage.setItem('estudos-logado','1')}catch{};$('#relog').hidden=true;const w=waiters;waiters=[];w.forEach(f=>f());res(token)};
  c.error_callback=e=>rej(e);c.requestAccessToken({prompt})})}
 function ensureToken(){if(token&&Date.now()<tokenExp)return Promise.resolve();token=null;$('#relog').hidden=false;return new Promise(r=>waiters.push(r))}
+let refreshing=false;
+document.addEventListener('pointerdown',()=>{if(token&&!refreshing&&Date.now()>tokenExp-15*60e3){refreshing=true;requestToken('').catch(()=>{}).finally(()=>refreshing=false)}},true);
 $('#bRelog').onclick=()=>requestToken('').catch(()=>toast('Não foi possível entrar. Tente de novo.'));
 async function api(url,opt={},raw=false){
  for(let a=0;a<3;a++){
@@ -312,7 +314,7 @@ async function start(){
   if(l.files.length){indexId=l.files[0].id;indexMod=l.files[0].modifiedTime;const j=await readJson(indexId);items=new Map((j.items||[]).map(i=>[i.id,i]))}
   else{const r=await createJson(INDEX,{app:'meus-estudos',version:1,items:[]});indexId=r.id;indexMod=r.modifiedTime}
   loaded=true;st.hidden=true;render();syncUI();usage();
-  api('oauth2/v3/userinfo').then(u=>$('#who').textContent=u.email||'').catch(()=>{});
+  api('drive/v3/about?fields=user(emailAddress)').then(u=>$('#who').textContent=u.user?.emailAddress||'').catch(()=>{});
  }catch(e){st.textContent='Não consegui abrir seus dados no Drive: '+e.message;}
 }
 async function usage(){try{const a=await api('drive/v3/about?fields=storageQuota');const u=+a.storageQuota.usage,l=+a.storageQuota.limit;$('#mBar').style.width=(l?Math.min(100,u/l*100):0)+'%';$('#mTxt').textContent=l?fmtB(u)+' de '+fmtB(l)+' usados no seu Google Drive':fmtB(u)+' usados'}catch{}}
@@ -324,7 +326,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 setInterval(()=>{if(document.visibilityState==='visible'&&$('#reader').hidden)refreshIndex()},45000);
 
 $('#bLogin').onclick=async()=>{if(CLIENT_ID.startsWith('__')){$('#loginMsg').textContent='O app ainda não foi configurado com a chave do Google.';return}
- try{await requestToken('');start()}catch(e){$('#loginMsg').textContent='Não foi possível entrar ('+(e.type||e.error||'erro')+'). Tente de novo.'}};
+ try{await requestToken('');start()}catch(e){$('#loginMsg').textContent=e.error==='sem_permissao_drive'?'Para funcionar, marque a caixa de acesso ao Google Drive na tela do Google. Tente de novo.':'Não foi possível entrar ('+(e.type||e.error||'erro')+'). Tente de novo.'}};
 $('#bOut').onclick=async()=>{const r=await dialog({title:'Sair da conta?',text:'Seus estudos continuam salvos no seu Google Drive.',ok:'Sair'});if(!r)return;try{google.accounts.oauth2.revoke(token,()=>{})}catch{};try{localStorage.removeItem('estudos-logado')}catch{};location.reload()};
 $('#login').hidden=false;
 
