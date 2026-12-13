@@ -9,6 +9,8 @@
 <meta name="robots" content="noindex">
 <title>Meus estudos</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0b0c'/%3E%3Cpath d='M18 16h20l8 8v24H18z' fill='none' stroke='%23fff' stroke-width='4' stroke-linejoin='round'/%3E%3Ccircle cx='44' cy='46' r='7' fill='%23ff2e7e'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -67,11 +69,12 @@ svg.i{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .sync{display:inline-flex;align-items:center;gap:6px}
 .sync::before{content:"";width:9px;height:9px;border-radius:50%;background:#4ade80}
 .sync.busy::before{background:#facc15}.sync.err::before{background:var(--acc)}
-.relog{background:var(--acc);color:#fff}
+.relog{background:#26131b;color:#ffd1e1;border-bottom:1px solid #4a1d2f}
 .relog .in{max-width:1240px;margin:auto;padding:10px 20px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-weight:600}
-.relog button{background:#fff;color:var(--acc);font-weight:700;min-height:40px}
+.relog button{background:var(--acc);color:#fff;font-weight:700;min-height:40px}
+.card .off{display:inline-block;font-size:11px;font-weight:600;color:#4ade80;margin-left:6px}
 </style>
-<div class="relog" id="relog" hidden><div class="in"><span>Sua sessão do Google expirou. Toque para continuar salvando.</span><button id="bRelog">Continuar</button></div></div>
+<div class="relog" id="relog" hidden><div class="in"><span id="relogTxt"></span><button id="bRelog">Conectar</button></div></div>
 <header class="top">
  <div class="in">
   <div class="brand">
@@ -143,6 +146,8 @@ main{max-width:1240px;margin:auto;padding:22px 20px 80px}
 .sw{width:30px;height:30px;min-height:30px;min-width:30px!important;padding:0!important;border-radius:50%;border:2px solid transparent;flex:none;margin:0 3px}
 .sw[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
 .sz{font-weight:700;font-size:13px}
+.sw.rainbow{background:conic-gradient(#ff2e7e,#facc15,#4ade80,#60a5fa,#a855f7,#ff2e7e);position:relative;cursor:pointer;display:inline-block}
+.sw.rainbow input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;border:0;padding:0}
 #sc{flex:1;overflow:auto;position:relative;overscroll-behavior:contain}
 #pages{display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px;width:max-content;min-width:100%;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .page{position:relative;background:#fff;box-shadow:0 2px 18px rgba(0,0,0,.6);flex:none}
@@ -244,31 +249,46 @@ function dialog({title,text,fields=[],ok='OK',cancel='Cancelar',danger=false,men
  });
 }
 
+/* ======== LOCAL STORAGE (works offline) ======== */
+const ldb=(()=>{let p;const open=()=>p||(p=new Promise((res,rej)=>{const r=indexedDB.open('estudos-local',1);r.onupgradeneeded=()=>{r.result.createObjectStore('pdf');r.result.createObjectStore('kv')};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
+ const tx=async(st,m,f)=>{const d=await open();return new Promise((res,rej)=>{const t=d.transaction(st,m);const r=f(t.objectStore(st));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error)})};
+ return{get:(s,k)=>tx(s,'readonly',o=>o.get(k)).catch(()=>null),set:(s,k,v)=>tx(s,'readwrite',o=>o.put(v,k)).catch(e=>{console.error(e);toast('Pouco espaço no aparelho para salvar offline.')}),del:(s,k)=>tx(s,'readwrite',o=>o.delete(k)).catch(()=>{}),keys:s=>tx(s,'readonly',o=>o.getAllKeys()).catch(()=>[])}})();
+const LS={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}},del:k=>{try{localStorage.removeItem(k)}catch{}}};
+let cachedPdfs=new Set();
+ldb.keys('pdf').then(k=>{cachedPdfs=new Set(k);if(loaded)render()});
+
 /* ======== GOOGLE LOGIN & DRIVE ======== */
-let token=null,tokenExp=0,tc=null,waiters=[];
-const gisLoaded=()=>new Promise(r=>{const c=()=>window.google?.accounts?.oauth2?r():setTimeout(c,100);c()});
+let token=null,tokenExp=0,tc=null;
+const connected=()=>!!token&&Date.now()<tokenExp&&navigator.onLine;
+const gisLoaded=()=>new Promise((r,j)=>{let n=0;const c=()=>window.google?.accounts?.oauth2?r():++n>150?j(new Error('Sem internet')):setTimeout(c,100);c()});
 async function initTC(){await gisLoaded();if(!tc)tc=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPE,callback:()=>{}});return tc}
-function requestToken(prompt){return new Promise(async(res,rej)=>{const c=await initTC();
- c.callback=r=>{if(r.error){rej(r);return}if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){rej({error:'sem_permissao_drive'});return}token=r.access_token;tokenExp=Date.now()+(r.expires_in-120)*1000;try{localStorage.setItem('estudos-logado','1')}catch{};$('#relog').hidden=true;const w=waiters;waiters=[];w.forEach(f=>f());res(token)};
+function requestToken(prompt){return new Promise(async(res,rej)=>{let c;try{c=await initTC()}catch(e){rej(e);return}
+ c.callback=r=>{if(r.error){rej(r);return}if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){rej({error:'sem_permissao_drive'});return}token=r.access_token;tokenExp=Date.now()+(r.expires_in-120)*1000;LS.set('estudos-logado','1');connUI();res(token)};
  c.error_callback=e=>rej(e);c.requestAccessToken({prompt})})}
-function ensureToken(){if(token&&Date.now()<tokenExp)return Promise.resolve();token=null;$('#relog').hidden=false;return new Promise(r=>waiters.push(r))}
-let refreshing=false;
-const renew=()=>{if(token&&!refreshing&&Date.now()>tokenExp-20*60e3){refreshing=true;requestToken('').catch(()=>{}).finally(()=>refreshing=false)}};
-document.addEventListener('pointerup',renew,true);document.addEventListener('keydown',renew,true);
-$('#bRelog').onclick=()=>requestToken('').catch(()=>toast('Não foi possível entrar. Tente de novo.'));
+let refreshing=false,lastTry=0;
+function autoConnect(){
+ if(refreshing||!navigator.onLine||!LS.get('estudos-logado'))return;
+ const need=!token||Date.now()>tokenExp-20*60e3;if(!need)return;
+ if(!token&&Date.now()-lastTry<60e3)return;
+ refreshing=true;lastTry=Date.now();const first=!token;
+ requestToken('').then(()=>first&&connect()).catch(()=>{}).finally(()=>refreshing=false);
+}
+document.addEventListener('pointerup',autoConnect,true);document.addEventListener('keydown',autoConnect,true);
+$('#bRelog').onclick=()=>{lastTry=0;requestToken('').then(connect).catch(()=>toast('Não foi possível conectar. Tente de novo.'))};
+window.addEventListener('online',()=>{connUI();if(connected())syncAll()});window.addEventListener('offline',connUI);
 async function api(url,opt={},raw=false){
  for(let a=0;a<3;a++){
-  await ensureToken();
-  const r=await fetch(url.startsWith('http')?url:'https://www.googleapis.com/'+url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+token}});
-  if(r.status===401){token=null;continue}
+  if(!connected()){connUI();throw new Error(navigator.onLine?'Conecte ao Drive para sincronizar':'Sem internet')}
+  let r;try{r=await fetch(url.startsWith('http')?url:'https://www.googleapis.com/'+url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+token}})}catch(e){if(a<2){await sleep(600);continue}throw new Error('Sem internet')}
+  if(r.status===401){token=null;connUI();throw new Error('Conecte ao Drive para sincronizar')}
   if(r.status===429||r.status>=500){await sleep(800*(a+1));continue}
-  if(!r.ok){let m='';try{m=(await r.json()).error.message}catch{}throw new Error(m||('Erro '+r.status))}
+  if(!r.ok){let m='';try{m=(await r.json()).error.message}catch{}const e=new Error(m||('Erro '+r.status));e.status=r.status;throw e}
   return raw?r:r.status===204?null:r.json();
  }
  throw new Error('Sem resposta do Google Drive');
 }
 const q=s=>encodeURIComponent(s);
-let folderId=null,indexId=null,indexMod='';
+let folderId=LS.get('estudos-folder'),indexId=LS.get('estudos-index'),indexMod='';
 async function findOrCreateFolder(){
  const l=await api(`drive/v3/files?q=${q(`name='${APP_FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)&spaces=drive`);
  if(l.files.length)return l.files[0].id;
@@ -287,49 +307,77 @@ async function uploadPdf(file,onProg){
  return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('PUT',loc);x.setRequestHeader('Content-Type','application/pdf');
   x.upload.onprogress=e=>e.lengthComputable&&onProg(e.loaded/e.total);x.onload=()=>x.status<300?res(JSON.parse(x.responseText)):rej(new Error('Falha no envio ('+x.status+')'));x.onerror=()=>rej(new Error('Sem internet'));x.send(file)});
 }
-const trash=id=>api(`drive/v3/files/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})}).catch(()=>{});
-
-/* local cache of PDFs (faster reopening) */
-const idb=(()=>{let p;const open=()=>p||(p=new Promise((res,rej)=>{const r=indexedDB.open('estudos-cache',1);r.onupgradeneeded=()=>r.result.createObjectStore('pdf');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
- const tx=async(m,f)=>{const d=await open();return new Promise((res,rej)=>{const t=d.transaction('pdf',m);const r=f(t.objectStore('pdf'));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error)})};
- return{get:k=>tx('readonly',s=>s.get(k)).catch(()=>null),set:(k,v)=>tx('readwrite',s=>s.put(v,k)).catch(()=>{}),del:k=>tx('readwrite',s=>s.delete(k)).catch(()=>{})}})();
+async function trashLater(id){if(!id)return;const t=JSON.parse(LS.get('estudos-trash')||'[]');t.push(id);LS.set('estudos-trash',JSON.stringify(t));flushTrash()}
+async function flushTrash(){if(!connected())return;const t=JSON.parse(LS.get('estudos-trash')||'[]');const left=[];
+ for(const id of t){try{await api(`drive/v3/files/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})})}catch(e){if(e.status!==404)left.push(id)}}
+ LS.set('estudos-trash',JSON.stringify(left))}
 
 /* ======== DATA ======== */
 let items=new Map(),cwd='',loaded=false;
-let saving=0,dirtyIdx=false,idxT=null,failed=false;
-function syncUI(){const busy=saving>0||dirtyIdx||notesDirty;for(const el of [$('#sync'),$('#rSync')]){el.classList.toggle('busy',busy);el.classList.toggle('err',failed);el.textContent=failed?'Erro ao salvar':busy?'Salvando…':'Salvo no Drive'}}
-function saveIndex(){dirtyIdx=true;syncUI();clearTimeout(idxT);idxT=setTimeout(flushIndex,700)}
+let saving=0,idxPending=false,idxT=null,failed=false;
+function connUI(){
+ const off=!navigator.onLine,noTok=!connected();
+ const b=$('#relog');b.hidden=!loaded||!noTok;
+ $('#relogTxt').textContent=off?'Sem internet. Pode estudar normalmente: tudo fica salvo neste aparelho e vai para o Drive quando a internet voltar.':'Toque em “Conectar” para sincronizar com o seu Google Drive. Enquanto isso, tudo fica salvo neste aparelho.';
+ $('#bRelog').hidden=off;syncUI()}
+function syncUI(){
+ const pend=idxPending||notesPending.size>0;const busy=saving>0;
+ const txt=busy?'Sincronizando…':failed?'Erro ao sincronizar':pend?(connected()?'Sincronizando…':'Salvo neste aparelho'):connected()?'Salvo no Drive':'Salvo neste aparelho';
+ for(const el of [$('#sync'),$('#rSync')]){el.classList.toggle('busy',busy||pend);el.classList.toggle('err',failed);el.textContent=txt}}
+async function persistIndex(pending){await ldb.set('kv','index',{items:[...items.values()],mod:indexMod,pending})}
+function saveIndex(){idxPending=true;persistIndex(true);syncUI();clearTimeout(idxT);idxT=setTimeout(flushIndex,600)}
 let idxBusy=false;
-async function flushIndex(){if(idxBusy){idxT=setTimeout(flushIndex,400);return}if(!dirtyIdx)return;idxBusy=true;dirtyIdx=false;saving++;syncUI();
- try{const r=await writeJson(indexId,{app:'meus-estudos',version:1,items:[...items.values()]});indexMod=r.modifiedTime;failed=false}
- catch(e){failed=true;dirtyIdx=true;toast('Não consegui salvar no Drive: '+e.message);idxT=setTimeout(flushIndex,5000)}
+async function flushIndex(){
+ if(idxBusy){clearTimeout(idxT);idxT=setTimeout(flushIndex,400);return}
+ if(!idxPending||!connected()||!indexId){syncUI();return}
+ idxBusy=true;idxPending=false;saving++;syncUI();
+ try{const r=await writeJson(indexId,{app:'meus-estudos',version:1,items:[...items.values()]});indexMod=r.modifiedTime;failed=false;if(!idxPending)persistIndex(false)}
+ catch(e){idxPending=true;if(connected()){failed=true;idxT=setTimeout(flushIndex,8000)}}
  saving--;idxBusy=false;syncUI()}
 const putItem=it=>{items.set(it.id,it);saveIndex()};
-window.addEventListener('beforeunload',e=>{if(dirtyIdx||saving||notesDirty){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(saving||nT){e.preventDefault();e.returnValue=''}});
 
-async function start(){
- $('#login').hidden=true;$('#app').hidden=false;const st=$('#status');st.hidden=false;st.textContent='Carregando seus estudos do Google Drive…';
- try{
-  folderId=await findOrCreateFolder();
-  const l=await api(`drive/v3/files?q=${q(`name='${INDEX}' and '${folderId}' in parents and trashed=false`)}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`);
-  if(l.files.length){indexId=l.files[0].id;indexMod=l.files[0].modifiedTime;const j=await readJson(indexId);items=new Map((j.items||[]).map(i=>[i.id,i]))}
-  else{const r=await createJson(INDEX,{app:'meus-estudos',version:1,items:[]});indexId=r.id;indexMod=r.modifiedTime}
-  loaded=true;st.hidden=true;render();syncUI();usage();
-  api('drive/v3/about?fields=user(emailAddress)').then(u=>$('#who').textContent=u.user?.emailAddress||'').catch(()=>{});
- }catch(e){st.textContent='Não consegui abrir seus dados no Drive: '+e.message;}
+function showApp(){$('#login').hidden=true;$('#app').hidden=false}
+async function boot(){
+ const c=await ldb.get('kv','index');
+ if(c&&Array.isArray(c.items)){items=new Map(c.items.map(i=>[i.id,i]));indexMod=c.mod||'';idxPending=!!c.pending;loaded=true;showApp();render();connUI();
+  const ks=await ldb.keys('kv');for(const k of ks)if(String(k).startsWith('notes:')){const r=await ldb.get('kv',k);if(r?.dirty)notesPending.add(String(k).slice(6))}syncUI()}
+ else $('#login').hidden=false;
 }
+let connecting=null;
+function connect(){return connecting||(connecting=(async()=>{
+ showApp();const st=$('#status');if(!loaded){st.hidden=false;st.textContent='Carregando seus estudos do Google Drive…'}
+ try{
+  if(!folderId){folderId=await findOrCreateFolder();LS.set('estudos-folder',folderId)}
+  let meta=null;
+  if(indexId){try{meta=await api(`drive/v3/files/${indexId}?fields=modifiedTime,trashed`);if(meta.trashed)meta=null}catch(e){if(e.status!==404)throw e}}
+  if(!meta){const l=await api(`drive/v3/files?q=${q(`name='${INDEX}' and '${folderId}' in parents and trashed=false`)}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`);
+   if(l.files.length){indexId=l.files[0].id;meta=l.files[0]}else{const r=await createJson(INDEX,{app:'meus-estudos',version:1,items:[...items.values()]});indexId=r.id;meta=r;indexMod=r.modifiedTime;idxPending=false}
+   LS.set('estudos-index',indexId)}
+  if(idxPending){await flushIndex()}
+  else if(meta.modifiedTime!==indexMod){const j=await readJson(indexId);items=new Map((j.items||[]).map(i=>[i.id,i]));indexMod=meta.modifiedTime;await persistIndex(false)}
+  loaded=true;st.hidden=true;render();connUI();usage();syncAll();
+  try{navigator.storage?.persist?.()}catch{}
+  api('drive/v3/about?fields=user(emailAddress)').then(u=>$('#who').textContent=u.user?.emailAddress||'').catch(()=>{});
+ }catch(e){if(!loaded){st.hidden=false;st.textContent='Não consegui abrir seus dados no Drive: '+e.message}else toast('Não consegui sincronizar: '+e.message)}
+ finally{connecting=null}
+})())}
+async function syncAll(){if(!connected())return;await flushIndex();for(const id of [...notesPending])await flushNotes(id);flushTrash();syncUI()}
 async function usage(){try{const a=await api('drive/v3/about?fields=storageQuota');const u=+a.storageQuota.usage,l=+a.storageQuota.limit;$('#mBar').style.width=(l?Math.min(100,u/l*100):0)+'%';$('#mTxt').textContent=l?fmtB(u)+' de '+fmtB(l)+' usados no seu Google Drive':fmtB(u)+' usados'}catch{}}
 async function refreshIndex(){
- if(!loaded||dirtyIdx||saving||!token)return;
- try{const m=await api(`drive/v3/files/${indexId}?fields=modifiedTime`);if(m.modifiedTime!==indexMod&&!dirtyIdx&&!saving){const j=await readJson(indexId);indexMod=m.modifiedTime;items=new Map((j.items||[]).map(i=>[i.id,i]));render()}}catch{}
+ if(!loaded||idxPending||saving||!connected()||!indexId)return;
+ try{const m=await api(`drive/v3/files/${indexId}?fields=modifiedTime`);if(m.modifiedTime!==indexMod&&!idxPending&&!saving){const j=await readJson(indexId);indexMod=m.modifiedTime;items=new Map((j.items||[]).map(i=>[i.id,i]));persistIndex(false);render()}}catch{}
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('#reader').hidden)refreshIndex()});
-setInterval(()=>{if(document.visibilityState==='visible'&&$('#reader').hidden)refreshIndex()},45000);
+setInterval(()=>{if(document.visibilityState==='visible'&&$('#reader').hidden)refreshIndex();if(connected()&&(idxPending||notesPending.size))syncAll()},45000);
 
 $('#bLogin').onclick=async()=>{if(CLIENT_ID.startsWith('__')){$('#loginMsg').textContent='O app ainda não foi configurado com a chave do Google.';return}
- try{await requestToken('');start()}catch(e){$('#loginMsg').textContent=e.error==='sem_permissao_drive'?'Para funcionar, marque a caixa de acesso ao Google Drive na tela do Google. Tente de novo.':'Não foi possível entrar ('+(e.type||e.error||'erro')+'). Tente de novo.'}};
-$('#bOut').onclick=async()=>{const r=await dialog({title:'Sair da conta?',text:'Seus estudos continuam salvos no seu Google Drive.',ok:'Sair'});if(!r)return;try{google.accounts.oauth2.revoke(token,()=>{})}catch{};try{localStorage.removeItem('estudos-logado')}catch{};location.reload()};
-$('#login').hidden=false;
+ try{await requestToken('');connect()}catch(e){$('#loginMsg').textContent=e.error==='sem_permissao_drive'?'Para funcionar, marque a caixa de acesso ao Google Drive na tela do Google. Tente de novo.':'Não foi possível entrar ('+(e.type||e.error||e.message||'erro')+'). Tente de novo.'}};
+$('#bOut').onclick=async()=>{const r=await dialog({title:'Sair da conta?',text:'Seus estudos continuam salvos no seu Google Drive. Este aparelho deixa de mostrar a cópia offline até você entrar de novo.',ok:'Sair'});if(!r)return;
+ if(idxPending||notesPending.size){const r2=await dialog({title:'Há alterações ainda não enviadas',text:'Se sair agora, as marcações feitas sem internet neste aparelho serão perdidas.',ok:'Sair mesmo assim',danger:true});if(!r2)return}
+ try{google.accounts.oauth2.revoke(token,()=>{})}catch{};['estudos-logado','estudos-folder','estudos-index','estudos-trash'].forEach(LS.del);
+ try{indexedDB.deleteDatabase('estudos-local')}catch{};setTimeout(()=>location.reload(),300)};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ======== LIBRARY ======== */
 const kids=p=>[...items.values()].filter(i=>(i.parent||'')===p).sort((a,b)=>a.kind===b.kind?coll.compare(a.name,b.name):a.kind==='folder'?-1:1);
@@ -341,7 +389,7 @@ function cardHTML(it,showWhere){
   const subs=sub==='matéria'?['matéria','matérias']:sub==='assunto'?['assunto','assuntos']:['pasta','pastas'];
   return `<div class="card folder"><button class="open" data-open="${esc(it.id)}" aria-label="Abrir ${esc(it.name)}"></button><div class="ic">${I.folder}</div><div><div class="tag">${esc(lvAt(d)[0])}</div><div class="nm">${esc(it.name)}</div></div><div class="meta">${where?esc(where)+' · ':''}${[f?f+' '+(f>1?subs[1]:subs[0]):'',p?p+(p>1?' PDFs':' PDF'):''].filter(Boolean).join(' · ')||'Vazio'}</div><button class="more" data-more="${esc(it.id)}" aria-label="Opções">${I.more}</button></div>`}
  const pct=it.pages?Math.round((it.lastPage||1)/it.pages*100):0;
- return `<div class="card"><button class="open" data-open="${esc(it.id)}" aria-label="Abrir ${esc(it.name)}"></button><div class="ic">${I.pdf}</div><div class="nm">${esc(it.name)}</div><div class="meta">${where?esc(where)+' · ':''}${it.pages?'Página '+(it.lastPage||1)+' de '+it.pages:'Não aberto ainda'}${it.size?' · '+fmtB(it.size):''}</div>${it.pages?`<div class="prog"><i style="width:${pct}%"></i></div>`:''}<button class="more" data-more="${esc(it.id)}" aria-label="Opções">${I.more}</button></div>`;
+ return `<div class="card"><button class="open" data-open="${esc(it.id)}" aria-label="Abrir ${esc(it.name)}"></button><div class="ic">${I.pdf}</div><div class="nm">${esc(it.name)}${cachedPdfs.has(it.file)?'<span class="off">● offline</span>':''}</div><div class="meta">${where?esc(where)+' · ':''}${it.pages?'Página '+(it.lastPage||1)+' de '+it.pages:'Não aberto ainda'}${it.size?' · '+fmtB(it.size):''}</div>${it.pages?`<div class="prog"><i style="width:${pct}%"></i></div>`:''}<button class="more" data-more="${esc(it.id)}" aria-label="Opções">${I.more}</button></div>`;
 }
 function render(){
  if(cwd&&!items.has(cwd))cwd='';
@@ -374,11 +422,16 @@ document.addEventListener('click',e=>{
 $('#bFolder').onclick=newFolder;$('#bUpload').onclick=()=>$('#fPdf').click();
 async function newFolder(){const[,btn,ex]=lvAt(depth(cwd));const r=await dialog({title:btn,fields:[{label:'Nome',placeholder:ex}],ok:'Criar'});const n=r?.[0]?.trim();if(!n)return;putItem({id:nid(),kind:'folder',name:n.slice(0,120),parent:cwd,created:Date.now()});render()}
 async function itemMenu(id){const it=items.get(id);if(!it)return;
- const opts=[{label:'Renomear',f:rename},{label:'Mover para…',f:move}];
+ const opts=[{label:'Renomear',f:rename},{label:'Mover para…',f:move},{label:it.kind==='pdf'?'Deixar disponível offline':'Deixar tudo disponível offline',f:makeOffline}];
  if(it.kind==='pdf')opts.push({label:'Baixar PDF com marcações',f:()=>exportPdf(it.id)});
  opts.push({label:'Excluir',danger:true,f:remove});
  const r=await dialog({title:it.name,menu:opts,cancel:'Fechar'});if(r!=null)opts[r].f(it)}
 async function rename(it){const r=await dialog({title:'Renomear',fields:[{label:'Nome',value:it.name}],ok:'Salvar'});const n=r?.[0]?.trim();if(!n)return;putItem({...it,name:n.slice(0,160)});render()}
+async function makeOffline(it){const list=(it.kind==='pdf'?[it]:descendants(it.id).filter(d=>d.kind==='pdf')).filter(p=>!cachedPdfs.has(p.file));
+ if(!list.length){toast('Já está tudo disponível offline neste aparelho.');return}
+ if(!connected()){toast('Conecte à internet e ao Drive para baixar.');return}
+ let ok=0;for(const p of list){try{await getPdfBytes(p,pr=>toast(`Baixando ${ok+1} de ${list.length}: ${pr}`,60000));ok++}catch(e){toast('Falha em “'+p.name+'”: '+e.message,4000);await sleep(1500)}}
+ render();toast(ok+(ok>1?' PDFs prontos':' PDF pronto')+' para usar sem internet.')}
 function descendants(id){const out=[];const walk=p=>kids(p).forEach(k=>{out.push(k);walk(k.id)});walk(id);return out}
 async function move(it){const bad=new Set([it.id,...descendants(it.id).map(d=>d.id)]);
  const folders=[...items.values()].filter(i=>i.kind==='folder'&&!bad.has(i.id)).map(f=>({v:f.id,l:pathOf(f.id).map(x=>x.name).join(' / ')})).sort((a,b)=>coll.compare(a.l,b.l));
@@ -387,16 +440,20 @@ async function move(it){const bad=new Set([it.id,...descendants(it.id).map(d=>d.
  putItem({...it,parent:r[0]});render();toast('Movido.')}
 async function remove(it){const ds=it.kind==='folder'?descendants(it.id):[];const n=ds.filter(d=>d.kind==='pdf').length+(it.kind==='pdf'?1:0);
  const r=await dialog({title:'Excluir “'+it.name+'”?',text:(it.kind==='folder'?`Tudo o que está dentro também será excluído (${ds.length} itens, ${n} PDFs). `:'')+(n?'Os PDFs e as marcações vão para a lixeira do seu Google Drive, onde ficam por 30 dias antes de sumirem.':''),ok:'Excluir',danger:true});if(!r)return;
- for(const x of [...ds,it]){items.delete(x.id);if(x.kind==='pdf'){if(x.file){trash(x.file);idb.del(x.file)}if(x.notes)trash(x.notes)}}
+ for(const x of [...ds,it]){items.delete(x.id);if(x.kind==='pdf'){if(x.file){trashLater(x.file);ldb.del('pdf',x.file);cachedPdfs.delete(x.file)}if(x.notes)trashLater(x.notes);ldb.del('kv','notes:'+x.id);notesPending.delete(x.id)}}
  saveIndex();render();toast('Excluído.');setTimeout(usage,3000)}
 
 $('#fPdf').onchange=e=>{upload([...e.target.files]);e.target.value=''};
 $('#lib').addEventListener('dragover',e=>{if(!cwd)return;e.preventDefault();$('#list').classList.add('drop')});
 $('#lib').addEventListener('dragleave',e=>{if(!$('#lib').contains(e.relatedTarget))$('#list').classList.remove('drop')});
 $('#lib').addEventListener('drop',e=>{if(!cwd)return;e.preventDefault();$('#list').classList.remove('drop');upload([...e.dataTransfer.files].filter(f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf'))});
-async function upload(files){if(!files.length||!cwd)return;let ok=0;const here=cwd;
+async function upload(files){if(!files.length||!cwd)return;
+ if(!navigator.onLine){toast('Para adicionar PDFs é preciso internet.');return}
+ if(!connected()){try{await requestToken('');await connect()}catch{toast('Conecte ao Drive para adicionar PDFs.');return}}
+ let ok=0;const here=cwd;
  for(let i=0;i<files.length;i++){const f=files[i];
   try{const r=await uploadPdf(f,p=>toast(`Enviando ${i+1} de ${files.length}: ${Math.round(p*100)}%`,60000));
+   try{await ldb.set('pdf',r.id,await f.arrayBuffer());cachedPdfs.add(r.id)}catch{}
    putItem({id:nid(),kind:'pdf',name:f.name.replace(/\.pdf$/i,'').slice(0,160),parent:here,file:r.id,size:+r.size||f.size,created:Date.now()});ok++;render()}
   catch(e){toast('Falha ao enviar “'+f.name+'”: '+e.message,5000);await sleep(2000)}}
  if(ok)toast(ok>1?ok+' PDFs adicionados.':'PDF adicionado.');usage()}
@@ -404,22 +461,24 @@ async function upload(files){if(!files.length||!cwd)return;let ok=0;const here=c
 /* ================= READER ================= */
 const sc=$('#sc'),pagesEl=$('#pages');
 const R={id:null,doc:null,bytes:null,pages:[],zoom:1,tool:'pen',size:1,color:{pen:'#111827',hl:'#facc15',tx:'#facc15'},penOnly:false,notes:new Map(),undo:[],redo:[],cur:1};
-const PENS=['#111827','#1d4ed8','#dc2626','#15803d','#ff2e7e'],HLS=['#facc15','#4ade80','#f472b6','#60a5fa','#fb923c'];
+const COLORS=['#111827','#1d4ed8','#dc2626','#15803d','#facc15','#fb923c','#f472b6','#a855f7','#60a5fa','#4ade80'];let customs=[];
 const W_PEN=[18,32,56],W_HL=[140,210,300],SZ='PMG';
-try{const s=JSON.parse(localStorage.getItem('estudos-prefs')||'{}');Object.assign(R.color,s.color||{});if(s.size!=null)R.size=s.size;if(s.penOnly!=null)R.penOnly=s.penOnly;if(s.tool)R.tool=s.tool}catch{}
-const prefs=()=>{try{localStorage.setItem('estudos-prefs',JSON.stringify({color:R.color,size:R.size,penOnly:R.penOnly,tool:R.tool}))}catch{}};
+try{const s=JSON.parse(localStorage.getItem('estudos-prefs')||'{}');Object.assign(R.color,s.color||{});if(s.size!=null)R.size=s.size;if(s.penOnly!=null)R.penOnly=s.penOnly;if(s.tool)R.tool=s.tool;if(Array.isArray(s.customs))customs=s.customs.slice(0,4)}catch{}
+const prefs=()=>{try{localStorage.setItem('estudos-prefs',JSON.stringify({color:R.color,size:R.size,penOnly:R.penOnly,tool:R.tool,customs}))}catch{}};
 let pdfjsReady=null;
 function libReady(){if(!pdfjsReady)pdfjsReady=new Promise((res,rej)=>{if(!window.pdfjsLib)return rej(new Error('leitor de PDF não carregou'));pdfjsLib.GlobalWorkerOptions.workerSrc='lib/pdf.worker.min.js';res()});return pdfjsReady}
 
 function toolsUI(){
  document.querySelectorAll('.tool').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===R.tool));
- const set=R.tool==='pen'?PENS:R.tool==='hl'||R.tool==='tx'?HLS:[];const key=R.tool;
- $('#swatches').innerHTML=set.map(c=>`<button class="sw" data-c="${c}" style="background:${c}" aria-label="Cor" aria-pressed="${R.color[key]===c}"></button>`).join('');
+ const show=R.tool==='pen'||R.tool==='hl'||R.tool==='tx';const key=R.tool;const cur=R.color[key];
+ const set=show?[...COLORS,...customs.filter(c=>!COLORS.includes(c))]:[];if(show&&cur&&!set.includes(cur))set.push(cur);
+ $('#swatches').innerHTML=set.map(c=>`<button class="sw" data-c="${esc(c)}" style="background:${esc(c)}" aria-label="Cor ${esc(c)}" aria-pressed="${cur===c}"></button>`).join('')+(show?`<label class="sw rainbow" title="Escolher qualquer cor" aria-label="Escolher qualquer cor"><input type="color" id="anyColor" value="${esc(cur||'#ff2e7e')}"></label>`:'');
  $('#bSize').hidden=!(R.tool==='pen'||R.tool==='hl');$('#bSize').textContent=SZ[R.size];
  $('#bPenOnly').setAttribute('aria-pressed',R.penOnly);$('#bUndo').disabled=!R.undo.length;$('#bRedo').disabled=!R.redo.length;
  $('#reader').classList.toggle('cur-pen',R.tool!=='hand')}
 $('#tools').addEventListener('click',e=>{const t=e.target.closest('.tool');if(t){R.tool=t.dataset.t;prefs();toolsUI();return}
  const s=e.target.closest('.sw');if(s){R.color[R.tool]=s.dataset.c;prefs();toolsUI()}});
+$('#tools').addEventListener('change',e=>{if(e.target.id!=='anyColor')return;const c=e.target.value;R.color[R.tool]=c;if(!COLORS.includes(c)){customs=[c,...customs.filter(x=>x!==c)].slice(0,4)}prefs();toolsUI()});
 $('#bSize').onclick=()=>{R.size=(R.size+1)%3;prefs();toolsUI()};
 $('#bPenOnly').onclick=()=>{R.penOnly=!R.penOnly;prefs();toolsUI();toast(R.penOnly?'Só a caneta escreve. Dedo e palma da mão apenas rolam a página.':'Dedo também escreve.')};
 $('#bUndo').onclick=()=>undoRedo(R.undo,R.redo);$('#bRedo').onclick=()=>undoRedo(R.redo,R.undo);
@@ -431,13 +490,19 @@ document.addEventListener('keydown',e=>{if($('#reader').hidden||document.querySe
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();undoRedo(R.redo,R.undo)}});
 
 async function getPdfBytes(it,onProg){
- const c=await idb.get(it.file);if(c)return new Uint8Array(c);
+ const c=await ldb.get('pdf',it.file);if(c)return new Uint8Array(c);
+ if(!connected())throw new Error(navigator.onLine?'Toque em “Conectar” para baixar este PDF do Drive.':'Este PDF ainda não foi baixado para este aparelho. Abra-o uma vez com internet (ou use “Deixar disponível offline”).');
  const resp=await api(`drive/v3/files/${it.file}?alt=media`,{},true);
  const total=+resp.headers.get('content-length')||it.size||0;const rd=resp.body.getReader();const chunks=[];let got=0;
  for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;onProg(total?Math.min(100,Math.round(got/total*100))+'%':fmtB(got))}
  const buf=new Uint8Array(got);let o=0;for(const ch of chunks){buf.set(ch,o);o+=ch.length}
- idb.set(it.file,buf.buffer.slice(0));return buf}
-async function loadNotes(it){if(!it.notes)return{};try{const j=await readJson(it.notes);return j.pages||{}}catch(e){if(/not found/i.test(e.message))return{};throw e}}
+ await ldb.set('pdf',it.file,buf.buffer.slice(0));cachedPdfs.add(it.file);return buf}
+async function loadNotes(it){
+ const local=await ldb.get('kv','notes:'+it.id);let remote=null;
+ if(it.notes&&connected()){try{remote=await readJson(it.notes)}catch(e){}}
+ if(local&&(local.dirty||!remote||(local.updated||0)>=(remote.updated||0))){if(local.dirty)setTimeout(()=>flushNotes(it.id),500);return local.pages||{}}
+ if(remote){ldb.set('kv','notes:'+it.id,{pages:remote.pages||{},updated:remote.updated||0,dirty:false});return remote.pages||{}}
+ return{}}
 
 async function openPdf(id){
  const it=items.get(id);if(!it)return;
@@ -447,12 +512,13 @@ async function openPdf(id){
  try{
   await libReady();
   const [buf,notes]=await Promise.all([getPdfBytes(it,p=>L.textContent='Baixando do Drive '+p),loadNotes(it)]);
+  if(!items.has(id))return;
   if(R.id!==id)return;
   for(const [k,v] of Object.entries(notes))R.notes.set(+k,{strokes:Array.isArray(v.strokes)?v.strokes:[],texts:Array.isArray(v.texts)?v.texts:[]});
   R.bytes=buf.slice(0);L.textContent='Preparando páginas…';
   R.doc=await pdfjsLib.getDocument({data:buf,isEvalSupported:false}).promise;if(R.id!==id)return;
-  const n=R.doc.numPages;
-  for(let i=1;i<=n;i++){const p=await R.doc.getPage(i);const v=p.getViewport({scale:1});R.pages.push({n:i,p,w:v.width,h:v.height,el:null,rs:0,task:null})}
+  const n=R.doc.numPages;const p1=await R.doc.getPage(1);const v1=p1.getViewport({scale:1});
+  for(let i=1;i<=n;i++)R.pages.push({n:i,p:i===1?p1:null,w:v1.width,h:v1.height,el:null,rs:0,task:null});
   buildPages();L.hidden=true;
   const start=Math.min(n,Math.max(1,it.lastPage||1));
   requestAnimationFrame(()=>{const pg=R.pages[start-1];if(pg)sc.scrollTop=pg.el.offsetTop-10;onScroll()});
@@ -460,7 +526,7 @@ async function openPdf(id){
  }catch(e){console.error(e);L.textContent='Não consegui abrir este PDF. '+(e.message||'')}
 }
 async function closePdf(){
- if(notesDirty){clearTimeout(nT);await flushNotes()}
+ if(nT){clearTimeout(nT);nT=null;await persistNotes()}
  R.pages.forEach(p=>{try{p.task?.cancel()}catch{}});try{R.doc?.destroy()}catch{}
  R.doc=null;R.bytes=null;R.id=null;R.pages=[];pagesEl.innerHTML='';$('#reader').hidden=true;document.body.style.overflow='';render();
 }
@@ -470,20 +536,25 @@ function buildPages(){pagesEl.innerHTML='';
  for(const pg of R.pages){const el=document.createElement('div');el.className='page';el.dataset.n=pg.n;el.innerHTML='<canvas class="pdf"></canvas><canvas class="ink"></canvas><div class="notes"></div><span class="num">'+pg.n+'</span>';pg.el=el;pagesEl.append(el)}
  layout();R.pages.forEach(p=>io.observe(p.el))}
 const pW=pg=>baseW()*R.zoom*(pg.w/R.pages[0].w);
+let rq=new Set(),rqBusy=false;
+function queueRender(n){rq.add(n);if(!rqBusy)pump()}
+async function pump(){rqBusy=true;while(rq.size){let best=null;for(const n of rq)if(best===null||Math.abs(n-R.cur)<Math.abs(best-R.cur))best=n;rq.delete(best);if(vis.has(best))await renderPage(best)}rqBusy=false}
 function layout(){for(const pg of R.pages){const w=pW(pg);pg.el.style.width=w+'px';pg.el.style.height=w*pg.h/pg.w+'px';placeNotes(pg)}}
 const vis=new Set();
-const io=new IntersectionObserver(es=>{for(const e of es){const n=+e.target.dataset.n;if(e.isIntersecting){vis.add(n);renderPage(n)}else{vis.delete(n);unrender(n)}}},{root:sc,rootMargin:'900px 0px'});
-const dpr=()=>Math.min(window.devicePixelRatio||1,2.5);
-const targetPx=pg=>{let px=pW(pg)*dpr();if(px*px*pg.h/pg.w>9e6)px=Math.sqrt(9e6*pg.w/pg.h);return Math.round(px)};
+const io=new IntersectionObserver(es=>{for(const e of es){const n=+e.target.dataset.n;if(e.isIntersecting){vis.add(n);queueRender(n)}else{vis.delete(n);unrender(n)}}},{root:sc,rootMargin:'600px 0px'});
+const dpr=()=>Math.min(window.devicePixelRatio||1,2);
+const targetPx=pg=>{let px=pW(pg)*dpr();if(px*px*pg.h/pg.w>6e6)px=Math.sqrt(6e6*pg.w/pg.h);return Math.round(px)};
 async function renderPage(n){
- const pg=R.pages[n-1];if(!pg||!R.doc)return;const want=targetPx(pg);if(pg.rs===want||pg.busy)return;pg.busy=true;
+ const pg=R.pages[n-1];if(!pg||!R.doc)return;
+ if(!pg.p){try{pg.p=await R.doc.getPage(n);const v=pg.p.getViewport({scale:1});if(Math.abs(v.width-pg.w)>1||Math.abs(v.height-pg.h)>1){pg.w=v.width;pg.h=v.height;const w=pW(pg);pg.el.style.width=w+'px';pg.el.style.height=w*pg.h/pg.w+'px'}}catch{return}}
+ const want=targetPx(pg);if(pg.rs===want||pg.busy)return;pg.busy=true;
  const cv=document.createElement('canvas');cv.className='pdf';cv.width=want;cv.height=Math.round(want*pg.h/pg.w);
  try{pg.task=pg.p.render({canvasContext:cv.getContext('2d'),viewport:pg.p.getViewport({scale:want/pg.w})});await pg.task.promise;
   if(vis.has(n)&&pg.el.isConnected){pg.el.querySelector('canvas.pdf').replaceWith(cv);pg.rs=want;sizeInk(pg)}}catch(e){}finally{pg.busy=false;pg.task=null}
- if(vis.has(n)&&targetPx(pg)!==pg.rs)setTimeout(()=>renderPage(n),50)}
+ if(vis.has(n)&&targetPx(pg)!==pg.rs)setTimeout(()=>queueRender(n),50)}
 function unrender(n){const pg=R.pages[n-1];if(!pg||!pg.rs||Math.abs(n-R.cur)<4)return;try{pg.task?.cancel()}catch{};const c=pg.el.querySelector('canvas.pdf');c.width=c.height=0;const k=pg.el.querySelector('canvas.ink');k.width=k.height=0;pg.rs=0}
 function sizeInk(pg){const k=pg.el.querySelector('canvas.ink');const c=pg.el.querySelector('canvas.pdf');k.width=c.width;k.height=c.height;paintPage(pg.n)}
-let rrT;function rerenderVisible(){clearTimeout(rrT);rrT=setTimeout(()=>vis.forEach(n=>renderPage(n)),220)}
+let rrT;function rerenderVisible(){clearTimeout(rrT);rrT=setTimeout(()=>vis.forEach(n=>queueRender(n)),220)}
 const scRO=new ResizeObserver(()=>{if(R.pages.length){layout();rerenderVisible()}});scRO.observe(sc);
 function zoomTo(z,fx,fy){z=Math.max(.5,Math.min(4,z));if(Math.abs(z-R.zoom)<.001)return;
  const r=sc.getBoundingClientRect();fx=fx??r.left+r.width/2;fy=fy??r.top+r.height/2;
@@ -512,15 +583,22 @@ function commit(n,before){R.undo.push({n,before,after:snap(n)});if(R.undo.length
 function undoRedo(from,to){const a=from.pop();if(!a)return;const isUndo=from===R.undo;R.notes.set(a.n,JSON.parse(JSON.stringify(isUndo?a.before:a.after)));to.push(a);paintPage(a.n);queueNotes();toolsUI();
  const pg=R.pages[a.n-1];if(pg&&(pg.el.offsetTop>sc.scrollTop+sc.clientHeight||pg.el.offsetTop+pg.el.offsetHeight<sc.scrollTop))sc.scrollTop=pg.el.offsetTop-10}
 
-/* notes saving: one JSON file per PDF in Drive */
-let notesDirty=false,nT=null,nBusy=false;
-function queueNotes(){notesDirty=true;syncUI();clearTimeout(nT);nT=setTimeout(flushNotes,1200)}
-async function flushNotes(){if(nBusy){nT=setTimeout(flushNotes,500);return}if(!notesDirty||!R.id)return;nBusy=true;notesDirty=false;saving++;syncUI();
- const id=R.id;const it=items.get(id);const pages={};for(const [k,v] of R.notes)if(v.strokes.length||v.texts.length)pages[k]=v;
- const body={app:'meus-estudos',pdf:id,updated:Date.now(),pages};
- try{if(it.notes)await writeJson(it.notes,body);else{const r=await createJson('notas-'+id+'.json',body);putItem({...items.get(id),notes:r.id})}failed=false}
- catch(e){failed=true;notesDirty=true;toast('Não consegui salvar as marcações: '+e.message);nT=setTimeout(flushNotes,5000)}
- saving--;nBusy=false;syncUI()}
+/* notes saving: instantly on this device, then to Drive */
+const notesPending=new Set();let nT=null;const nBusy=new Set();
+function queueNotes(){clearTimeout(nT);nT=setTimeout(()=>{nT=null;persistNotes()},500)}
+async function persistNotes(){if(!R.id)return;const id=R.id;const pages={};for(const [k,v] of R.notes)if(v.strokes.length||v.texts.length)pages[k]=v;
+ await ldb.set('kv','notes:'+id,{pages,updated:Date.now(),dirty:true});notesPending.add(id);syncUI();flushNotes(id)}
+async function flushNotes(id){
+ if(nBusy.has(id)||!connected())return syncUI();const rec=await ldb.get('kv','notes:'+id);const it=items.get(id);
+ if(!rec?.dirty||!it){notesPending.delete(id);return syncUI()}
+ nBusy.add(id);saving++;syncUI();
+ const body={app:'meus-estudos',pdf:id,updated:rec.updated,pages:rec.pages};
+ try{if(it.notes){try{await writeJson(it.notes,body)}catch(e){if(e.status===404){const r=await createJson('notas-'+id+'.json',body);putItem({...items.get(id),notes:r.id})}else throw e}}
+  else{const r=await createJson('notas-'+id+'.json',body);putItem({...items.get(id),notes:r.id})}
+  const now=await ldb.get('kv','notes:'+id);if(now&&now.updated===rec.updated){await ldb.set('kv','notes:'+id,{...now,dirty:false});notesPending.delete(id)}failed=false}
+ catch(e){if(connected())failed=true}
+ nBusy.delete(id);saving--;syncUI();
+ const again=await ldb.get('kv','notes:'+id);if(again?.dirty&&again.updated!==rec.updated)flushNotes(id)}
 
 /* pointer input with palm rejection */
 let drawing=null,lastPen=0,penHint=false;const touches=new Map();let pinch=null,vel={x:0,y:0,t:0},mom=0;
@@ -598,7 +676,7 @@ async function exportPdf(id){const it=items.get(id);if(!it)return;toast('Gerando
   const a=document.createElement('a');a.href=url;a.download=it.name.replace(/[^\p{L}\p{N} ._-]/gu,'').slice(0,100)+' - marcado.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast('PDF baixado.')}
  catch(e){console.error(e);toast('Não consegui gerar o PDF: '+(e.message||e),5000)}}
 
-toolsUI();
+toolsUI();boot();
 }
 </script>
 </body>
