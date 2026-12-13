@@ -253,7 +253,8 @@ function requestToken(prompt){return new Promise(async(res,rej)=>{const c=await 
  c.error_callback=e=>rej(e);c.requestAccessToken({prompt})})}
 function ensureToken(){if(token&&Date.now()<tokenExp)return Promise.resolve();token=null;$('#relog').hidden=false;return new Promise(r=>waiters.push(r))}
 let refreshing=false;
-document.addEventListener('pointerdown',()=>{if(token&&!refreshing&&Date.now()>tokenExp-15*60e3){refreshing=true;requestToken('').catch(()=>{}).finally(()=>refreshing=false)}},true);
+const renew=()=>{if(token&&!refreshing&&Date.now()>tokenExp-20*60e3){refreshing=true;requestToken('').catch(()=>{}).finally(()=>refreshing=false)}};
+document.addEventListener('pointerup',renew,true);document.addEventListener('keydown',renew,true);
 $('#bRelog').onclick=()=>requestToken('').catch(()=>toast('Não foi possível entrar. Tente de novo.'));
 async function api(url,opt={},raw=false){
  for(let a=0;a<3;a++){
