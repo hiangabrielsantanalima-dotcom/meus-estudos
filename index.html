@@ -158,7 +158,9 @@ main{max-width:1240px;margin:auto;padding:22px 20px 80px}
 .page canvas{position:absolute;inset:0;width:100%;height:100%}
 .page canvas.ink,.page canvas.live{mix-blend-mode:multiply}
 .page .num{position:absolute;bottom:-1px;right:6px;transform:translateY(100%);font-size:12px;color:var(--soft)}
-.note{position:absolute;max-width:42%;background:#fff6b3;color:#2b2300;border-left:4px solid var(--c,#facc15);border-radius:6px;padding:.35em .55em;box-shadow:0 2px 8px rgba(0,0,0,.25);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.3;cursor:pointer}
+.note{position:absolute;border-radius:50% 50% 50% 4px;background:var(--c,#facc15);opacity:.8;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.45);cursor:pointer}
+.note::before{content:'';position:absolute;inset:-9px}
+.dlg p{white-space:pre-wrap;overflow-wrap:anywhere}
 .loadmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-weight:600;text-align:center;padding:20px}
 .cur-pen #pages{cursor:crosshair}
 </style>
@@ -187,6 +189,7 @@ main{max-width:1240px;margin:auto;padding:22px 20px 80px}
    <button id="bZo" title="Diminuir" aria-label="Diminuir zoom"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/></svg></button>
    <button id="bZi" title="Aumentar" aria-label="Aumentar zoom"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6M11 8v6"/></svg></button>
    <span class="sep"></span>
+   <button id="bDelPage" title="Apagar página" aria-label="Apagar página"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Apagar página</button>
    <button id="bSheet" title="Adicionar folha" aria-label="Adicionar folha"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6m-3-3h6"/></svg>Folha</button>
    <span class="sep"></span>
    <button class="tog" id="bPenOnly" title="Só a caneta escreve; o dedo e a palma só rolam a página">Só caneta</button>
@@ -566,8 +569,8 @@ function makeOrder(it){
  const N=R.doc.numPages,bl=[...(it.blanks||[])].sort((a,b)=>a.after-b.after||a.seq-b.seq);const out=[];const old=new Map(R.pages.map(p=>[p.key,p]));
  const push=pg=>{const o=old.get(pg.key);out.push(o?Object.assign(o,{n:out.length+1}):{...pg,n:out.length+1,el:null,rs:0,task:null})};
  bl.filter(b=>b.after<=0).forEach(b=>push({key:'b'+b.id,pn:0,blank:b.style||'blank',w:R.size0.w,h:R.size0.h,p:null}));
- for(let i=1;i<=N;i++){push({key:String(i),pn:i,blank:null,w:R.size0.w,h:R.size0.h,p:i===1?R.p1:null});bl.filter(b=>b.after===i).forEach(b=>push({key:'b'+b.id,pn:0,blank:b.style||'blank',w:R.size0.w,h:R.size0.h,p:null}))}
- R.pages=out}
+ const hid=new Set(it.hidden||[]);for(let i=1;i<=N;i++){if(!hid.has(i))push({key:String(i),pn:i,blank:null,w:R.size0.w,h:R.size0.h,p:i===1?R.p1:null});bl.filter(b=>b.after===i).forEach(b=>push({key:'b'+b.id,pn:0,blank:b.style||'blank',w:R.size0.w,h:R.size0.h,p:null}))}
+ R.pages=out;const it2=items.get(R.id);if(it2&&it2.pages!==out.length)putItem({...it2,pages:out.length})}
 function drawSheet(cv,style){const c=cv.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,cv.width,cv.height);if(style==='blank')return;
  const u=cv.width/60;c.strokeStyle=style==='grid'?'#dbe3ea':'#c9d6e2';c.lineWidth=Math.max(1,cv.width/900);c.beginPath();
  for(let y=u*4;y<cv.height-u;y+=style==='grid'?u*1.5:u*2){c.moveTo(style==='grid'?0:u*3,y);c.lineTo(cv.width-(style==='grid'?0:u*3),y)}
@@ -576,18 +579,25 @@ function drawSheet(cv,style){const c=cv.getContext('2d');c.fillStyle='#fff';c.fi
 $('#bSheet').onclick=async()=>{
  if(!R.doc)return;const cur=R.pages[R.cur-1];const it=items.get(R.id);if(!cur||!it)return;
  const opts=[{label:'Adicionar folha depois desta página',v:'here'},{label:'Adicionar folha no final',v:'end'}];
- if(cur.blank)opts.push({label:'Excluir esta folha',v:'del',danger:true});
  const r=await dialog({title:'Folhas',text:'Folhas novas servem para resumos e exercícios. Elas ficam só no app (o PDF original não muda) e entram no “Baixar PDF com marcações”.',menu:opts,cancel:'Fechar'});if(r==null)return;
  const blanks=[...(it.blanks||[])];
- if(opts[r].v==='del'){
-  const st=R.notes.get(cur.key);if(st&&(st.strokes.length||st.texts.length)){const ok=await dialog({title:'Excluir esta folha?',text:'O que você escreveu nela será apagado.',ok:'Excluir',danger:true});if(!ok)return}
-  R.notes.delete(cur.key);putItem({...it,blanks:blanks.filter(b=>'b'+b.id!==cur.key)});rebuild(Math.max(1,R.cur-1));queueNotes();toast('Folha excluída.');return}
  const t=await dialog({title:'Tipo de folha',fields:[{label:'Modelo',type:'select',options:[{v:'lines',l:'Pautada (com linhas)'},{v:'blank',l:'Em branco'},{v:'grid',l:'Quadriculada'}],value:LS.get('estudos-sheet')||'lines'}],ok:'Adicionar'});if(!t)return;LS.set('estudos-sheet',t[0]);
  const b={id:nid().slice(0,10),style:t[0]};let target;
  if(opts[r].v==='end'){b.after=R.doc.numPages;b.seq=Math.max(0,...blanks.filter(x=>x.after===b.after).map(x=>x.seq))+1;target=R.pages.length+1}
  else if(cur.blank){const me=blanks.find(x=>'b'+x.id===cur.key);b.after=me.after;const nx=blanks.filter(x=>x.after===me.after&&x.seq>me.seq).map(x=>x.seq);b.seq=nx.length?(me.seq+Math.min(...nx))/2:me.seq+1;target=R.cur+1}
  else{b.after=cur.pn;const same=blanks.filter(x=>x.after===cur.pn).map(x=>x.seq);b.seq=same.length?Math.min(...same)-1:1;target=R.cur+1}
  blanks.push(b);putItem({...it,blanks});rebuild(target);toast('Folha adicionada.')};
+$('#bDelPage').onclick=async()=>{
+ if(!R.doc)return;const cur=R.pages[R.cur-1],it=items.get(R.id);if(!cur||!it)return;
+ const hidden=it.hidden||[],opts=[];
+ if(R.pages.length>1)opts.push({label:'Apagar a página '+cur.n,v:'del',danger:true});
+ if(hidden.length)opts.push({label:'Restaurar páginas do PDF apagadas ('+hidden.length+')',v:'back'});
+ if(!opts.length){toast('Não dá para apagar a única página.');return}
+ const r=await dialog({title:'Apagar página',text:cur.blank?'Esta é uma folha que você adicionou. O que foi escrito nela será perdido.':'A página some só no app. O PDF original no Drive não muda, e você pode restaurar depois.',menu:opts,cancel:'Cancelar'});if(r==null)return;
+ if(opts[r].v==='back'){putItem({...items.get(R.id),hidden:[]});rebuild(R.cur);toast('Páginas restauradas.');return}
+ if(cur.blank){R.notes.delete(cur.key);putItem({...items.get(R.id),blanks:(it.blanks||[]).filter(b=>'b'+b.id!==cur.key)});queueNotes()}
+ else putItem({...items.get(R.id),hidden:[...hidden,cur.pn]});
+ rebuild(Math.max(1,R.cur-1));toast('Página apagada.')};
 function rebuild(goTo){
  R.pages.forEach(p=>{try{p.task?.cancel()}catch{};p.rs=0;p.busy=false});rq.clear();vis.clear();R.undo=[];R.redo=[];
  makeOrder(items.get(R.id));buildPages();toolsUI();
@@ -638,7 +648,7 @@ function paintPage(n){const pg=R.pages[n-1];if(!pg)return;placeNotes(pg);const k
  const ctx=k.getContext('2d');ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,k.width,k.height);ctx.setTransform(k.width/1e4,0,0,k.width/1e4,0,0);
  const st=state(n);st.strokes.filter(s=>s.k==='h').forEach(s=>drawStroke(ctx,s));st.strokes.filter(s=>s.k!=='h').forEach(s=>drawStroke(ctx,s))}
 function placeNotes(pg){const box=pg.el.querySelector('.notes');const st=R.notes.get(pg.key);const w=parseFloat(pg.el.style.width)||pW(pg);box.innerHTML='';if(!st||!st.texts.length)return;
- st.texts.forEach((t,i)=>{const d=document.createElement('div');d.className='note';d.dataset.i=i;d.textContent=t.t;d.style.left=t.x/1e4*w+'px';d.style.top=t.y/1e4*w+'px';d.style.fontSize=Math.max(9,w*.0175)+'px';d.style.setProperty('--c',t.c||'#facc15');box.append(d)})}
+ st.texts.forEach((t,i)=>{const d=document.createElement('div');d.className='note';d.dataset.i=i;d.title='Ver anotação';const z=Math.max(18,w*.028);d.style.width=d.style.height=z+'px';d.style.left=t.x/1e4*w+'px';d.style.top=t.y/1e4*w+'px';d.style.setProperty('--c',t.c||'#facc15');box.append(d)})}
 
 const snap=n=>JSON.parse(JSON.stringify(state(n)));
 function commit(n,before){R.undo.push({n,before,after:snap(n)});if(R.undo.length>200)R.undo.shift();R.redo=[];toolsUI();paintPage(n);queueNotes()}
@@ -677,7 +687,7 @@ pagesEl.addEventListener('pointerdown',e=>{
  if(e.pointerType==='mouse'&&e.button!==0)return;
  if(R.tool==='hand'){if(e.target.closest('.note')&&e.pointerType!=='touch'){const pe=e.target.closest('.page');noteAt(e,pe,+pe.dataset.n);return}if(e.pointerType==='mouse')startTouch(e);return}
  const pageEl=e.target.closest('.page');if(!pageEl)return;const n=+pageEl.dataset.n;
- if(R.tool==='tx'||e.target.closest('.note')){noteAt(e,pageEl,n);return}
+ if(R.tool==='tx'){noteAt(e,pageEl,n);return}
  e.preventDefault();pagesEl.setPointerCapture(e.pointerId);
  drawing={id:e.pointerId,type:e.pointerType,pg:n,el:pageEl,before:snap(n),pts:[],changed:false};
  if(R.tool==='er')eraseAt(e);else{addPts(e);showLive()}});
@@ -722,11 +732,17 @@ function eraseAt(e){
  for(let k=1;k<=steps;k++){const cx=last[0]+(x-last[0])*k/steps,cy=last[1]+(y-last[1])*k/steps;
   st.strokes=st.strokes.flatMap(s=>{const c=cutStroke(s,cx,cy,r);if(c===null)return[s];changed=true;return c})}
  if(changed){drawing.changed=true;paintPage(drawing.pg)}}
-async function noteAt(e,pageEl,n){const ex=e.target.closest('.note');const st=state(n);
- if(ex){const i=+ex.dataset.i;const t=st.texts[i];if(!t)return;const r=await dialog({title:'Editar nota',text:'Apague todo o texto para excluir a nota.',fields:[{label:'Texto',type:'textarea',value:t.t}],ok:'Salvar'});if(r==null)return;
-  const before=snap(n);const v=r[0].trim();if(v)st.texts[i]={...t,t:v.slice(0,3000)};else st.texts.splice(i,1);commit(n,before);if(!v)toast('Nota apagada.');return}
+async function openNote(i,n){const st=state(n),t=st.texts[i];if(!t||document.querySelector('.ov'))return;
+ const a=await dialog({title:'Anotação',text:t.t,menu:[{label:'Editar'},{label:'Apagar anotação',danger:true}],cancel:'Fechar'});if(a==null)return;
+ const before=snap(n);
+ if(a===1){st.texts.splice(i,1);commit(n,before);toast('Anotação apagada. Use Desfazer para voltar.');return}
+ const r=await dialog({title:'Editar anotação',fields:[{label:'Texto',type:'textarea',value:t.t}],ok:'Salvar'});const v=r?.[0]?.trim();if(!v)return;st.texts[i]={...t,t:v.slice(0,3000)};commit(n,before)}
+let noteTap=null;
+pagesEl.addEventListener('pointerdown',e=>{const d=e.target.closest('.note');if(!d||R.tool==='er')return;e.preventDefault();e.stopImmediatePropagation();noteTap={id:e.pointerId,x:e.clientX,y:e.clientY,i:+d.dataset.i,n:+d.closest('.page').dataset.n}},true);
+window.addEventListener('pointerup',e=>{const t=noteTap;if(!t||e.pointerId!==t.id)return;noteTap=null;if(Math.hypot(e.clientX-t.x,e.clientY-t.y)<14)setTimeout(()=>openNote(t.i,t.n),30)});
+async function noteAt(e,pageEl,n){const st=state(n);
  const[x,y]=toNorm(e,pageEl);const r=await dialog({title:'Nova nota na página '+n,fields:[{label:'Texto',type:'textarea',placeholder:'Escreva sua anotação…'}],ok:'Adicionar'});const v=r?.[0]?.trim();if(!v)return;
- const before=snap(n);st.texts.push({x:Math.max(0,x-200),y:Math.max(0,y-100),t:v.slice(0,3000),c:R.color.tx});commit(n,before)}
+ const before=snap(n);st.texts.push({x:Math.max(0,x-140),y:Math.max(0,y-140),t:v.slice(0,3000),c:R.color.tx});commit(n,before)}
 
 function stopMom(){cancelAnimationFrame(mom);mom=0}
 function startTouch(e){stopMom();pagesEl.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});vel={x:0,y:0,t:performance.now()};
@@ -762,11 +778,11 @@ async function exportPdf(id){const it=items.get(id);if(!it)return;toast('Gerando
   for(const nt of notes){const pg=pages[nt.idx];if(!pg)continue;const{width,height}=pg.getSize();const k=width/1e4;
    for(const s of [...(nt.strokes||[])].sort((a,b)=>(a.k==='h'?0:1)-(b.k==='h'?0:1))){const p=s.p;if(!p||p.length<2)continue;let d='M '+p[0]+' '+p[1];if(p.length===2)d+=' L '+(p[0]+1)+' '+(p[1]+1);for(let i=2;i<p.length;i+=2)d+=' L '+p[i]+' '+p[i+1];
     pg.drawSvgPath(d,{x:0,y:height,scale:k,borderColor:hex(s.c),borderWidth:s.w,borderOpacity:s.k==='h'?.38:1,borderLineCap:PDFLib.LineCapStyle.Round})}
-   for(const t of nt.texts||[]){const fs=Math.max(7,width*.0155),maxW=width*.4,lines=[];
-    for(const para of latin(t.t).split('\n')){let line='';for(const w of para.split(' ')){const tr=line?line+' '+w:w;if(font.widthOfTextAtSize(tr,fs)>maxW&&line){lines.push(line);line=w}else line=tr}lines.push(line)}
-    const bw=Math.min(maxW,Math.max(...lines.map(l=>font.widthOfTextAtSize(l,fs))))+fs*1.2,bh=lines.length*fs*1.25+fs*.7,x=t.x*k,y=height-t.y*k;
-    pg.drawRectangle({x,y:y-bh,width:bw,height:bh,color:PDFLib.rgb(1,.965,.7)});pg.drawRectangle({x,y:y-bh,width:3,height:bh,color:hex(t.c||'#facc15')});
-    lines.forEach((l,i)=>pg.drawText(l,{x:x+fs*.6,y:y-fs*1.1-i*fs*1.25,size:fs,font,color:PDFLib.rgb(.17,.14,0)}))}}
+   for(const t of nt.texts||[]){const z=width*.028,x=t.x*k,y=height-t.y*k;
+    pg.drawCircle({x:x+z/2,y:y-z/2,size:z/2,color:hex(t.c||'#facc15'),opacity:.8});
+    const n=parseInt((t.c||'#facc15').slice(1),16);
+    pg.node.addAnnot(doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[x,y-z,x+z,y],Contents:PDFLib.PDFHexString.fromText(t.t),Name:'Comment',C:[(n>>16&255)/255,(n>>8&255)/255,(n&255)/255],Open:false})))}}
+  const hid=new Set(it.hidden||[]);for(let i=order.length-1;i>=0;i--)if(typeof order[i]==='string'&&hid.has(+order[i])&&doc.getPageCount()>1)doc.removePage(i);
   const out=await doc.save();const url=URL.createObjectURL(new Blob([out],{type:'application/pdf'}));
   const a=document.createElement('a');a.href=url;a.download=it.name.replace(/[^\p{L}\p{N} ._-]/gu,'').slice(0,100)+' - marcado.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast('PDF baixado.')}
  catch(e){console.error(e);toast('Não consegui gerar o PDF: '+(e.message||e),5000)}}
