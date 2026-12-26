@@ -126,7 +126,7 @@ main{max-width:1240px;margin:auto;padding:22px 20px 80px}
    <button class="btn pri" id="bUpload"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6m-3-3h6"/></svg>Adicionar PDF</button>
   </div>
  </div>
- <div id="recentWrap" hidden><div class="sect">Continuar estudando</div><div class="recent" id="recent"></div></div>
+ <div id="recentWrap" hidden><div class="sect" id="recentTitle" style="color:var(--ink);font-size:18px">Continuar estudando</div><div id="recent"></div></div>
  <div id="list"></div>
  <input type="file" id="fPdf" accept="application/pdf,.pdf" multiple hidden>
 </main>
@@ -285,6 +285,7 @@ function autoConnect(){
 document.addEventListener('pointerup',autoConnect,true);document.addEventListener('keydown',autoConnect,true);
 $('#bRelog').onclick=()=>{lastTry=0;requestToken('').then(connect).catch(()=>toast('Não foi possível conectar. Tente de novo.'))};
 window.addEventListener('online',()=>{connUI();if(connected())syncAll()});window.addEventListener('offline',connUI);
+['online','offline'].forEach(ev=>window.addEventListener(ev,()=>loaded&&render()));
 async function api(url,opt={},raw=false){
  for(let a=0;a<3;a++){
   if(!connected()){connUI();throw new Error(navigator.onLine?'Conecte ao Drive para sincronizar':'Sem internet')}
@@ -389,7 +390,32 @@ $('#bOut').onclick=async()=>{const r=await dialog({title:'Sair da conta?',text:'
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ======== LIBRARY ======== */
-const kids=p=>[...items.values()].filter(i=>(i.parent||'')===p).sort((a,b)=>a.kind===b.kind?coll.compare(a.name,b.name):a.kind==='folder'?-1:1);
+/* suggested study order (edital topic sequence), used for PDFs inside each subject */
+const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[_\-]+/g,' ');
+const SYL={
+ 'direito constitucional':'teoria da constituicao|conceito|poder constituinte|aplicabilidade|eficacia|principios fundamentais|direitos e deveres|direitos e garantias|direitos individuais|remedios|habeas|direitos sociais|nacionalidade|direitos politicos|partidos|organizacao (politico|do estado)|uniao|estados|municipios|administracao publica|poder legislativo|processo legislativo|fiscalizacao|poder executivo|poder judiciario|funcoes essenciais|controle de constitucionalidade|defesa do estado|seguranca publica|ordem social',
+ 'direito administrativo':'introducao|conceito|fontes|principios|regime juridico|organizacao administrativa|administracao (direta|indireta|publica)|terceiro setor|ato|poderes|poder de policia|agentes|servidor|8\.?112|processo administrativo|9\.?784|licitac|14\.?133|contrato|servicos publicos|concess|responsabilidade|controle|improbidade|bens|intervencao',
+ 'direito penal':'introducao|principios|lei penal|teoria do crime|teoria geral|fato tipico|conduta|nexo|tipicidade|dolo|culpa|iter criminis|tentativa|ilicitude|antijuridic|culpabilidade|erro|concurso de pessoas|penas|concurso de crimes|punibilidade|prescricao|contra a pessoa|homicidio|lesao|patrimonio|furto|roubo|dignidade sexual|fe publica|administracao publica|peculato',
+ 'processo penal':'introducao|principios|lei processual|aplicacao|inquerito|acao penal|acao civil|jurisdicao|competencia|sujeitos|provas?\b|interceptacao|prisao|flagrante|preventiva|temporaria|liberdade|cautelar|procedimento|juri|nulidade|recurso|habeas',
+ 'direitos humanos':'teoria|conceito|evolucao|geracoes|dimensoes|constituicao|responsabilidade do estado|declaracao universal|sistema global|pactos|sistema interamericano|san jose|convencao americana|tratados|cidadania|pndh',
+ 'informatica':'hardware|conceitos basicos|sistemas? operaciona|windows|linux|office|editor|word|writer|planilha|excel|calc|apresentac|redes|internet|intranet|navegador|correio|e ?mail|nuvem|cloud|seguranca|malware|virus|backup|criptografia|banco de dados|big data|programacao|inteligencia',
+ 'lingua portuguesa':'compreensao|interpretac|tipos?|tipologia|generos|ortograf|acentuac|formacao de palavras|classes? de palavras|substantivo|adjetivo|artigo|numeral|pronome|verbo|adverbio|preposic|conjunc|coesao|coerencia|sintaxe|termos da oracao|periodo|coordena|subordina|pontuac|concordancia|regencia|crase|colocacao|semantica|reescrit|redacao',
+ 'processo civil':'introducao|principios|normas fundamentais|aplicacao|jurisdicao|acao|competencia|partes|sujeitos|litisconsorcio|intervencao de terceiros|juiz|ministerio publico|atos processuais|prazos|citacao|nulidade|tutela|formacao|suspensao|extincao|peticao inicial|audiencia|contestacao|revelia|saneamento|provas?\b|sentenca|coisa julgada|cumprimento|execucao|procedimentos especiais|juizados|tribunais|recursos|apelacao|agravo|embargos',
+ 'legislacao especial':'armas|10\.?826|drogas|11\.?343|hediondos|8\.?072|tortura|9\.?455|abuso de autoridade|13\.?869|maria da penha|11\.?340|estatuto da crianca|eca\b|8\.?069|idoso|racismo|7\.?716|ambient|9\.?605|organizac|12\.?850|lavagem|9\.?613|juizados|9\.?099'};
+function studyKey(it){
+ const n=norm(it.name);let list=null,c=items.get(it.parent),g=0;
+ while(c&&g++<20&&!list){list=SYL[norm(c.name).trim()];c=items.get(c.parent)}
+ const num=n.match(/(?:aula|modulo|capitulo|unidade|parte)\s*n?[o.]?\s*(\d{1,3})/)||n.match(/^\s*(\d{1,3})(?![\d]|\.\d)/);
+ let topic=999;if(list)list.split('|').length&&list.split(/\|(?![^()]*\))/).some((t,i)=>new RegExp('\\b(?:'+t+')').test(n)&&(topic=i,true));
+ return num?[0,+num[1],topic]:[1,topic,0]}
+const byStudy=(a,b)=>{if(a.ord!=null||b.ord!=null)return (a.ord??1e9)-(b.ord??1e9)||coll.compare(a.name,b.name);const x=studyKey(a),y=studyKey(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]||coll.compare(a.name,b.name)};
+const kids=p=>[...items.values()].filter(i=>(i.parent||'')===p).sort((a,b)=>a.kind!==b.kind?(a.kind==='folder'?-1:1):a.kind==='folder'?coll.compare(a.name,b.name):byStudy(a,b));
+function reorder(it,dir){const list=kids(it.parent||'').filter(i=>i.kind==='pdf'),i=list.findIndex(x=>x.id===it.id),j=i+dir;if(j<0||j>=list.length)return;
+ [list[i],list[j]]=[list[j],list[i]];list.forEach((x,k)=>items.set(x.id,{...x,ord:k}));saveIndex();render();toast('Agora é o '+(j+1)+'º da lista.')}
+/* group PDFs under their subject */
+function grouped(list){const g=new Map();for(const p of list){if(!g.has(p.parent))g.set(p.parent,[]);g.get(p.parent).push(p)}
+ return [...g].map(([id,l])=>({title:pathOf(id).map(x=>x.name).join(' › '),l:l.sort(byStudy)})).sort((a,b)=>coll.compare(a.title,b.title))
+  .map(x=>`<div class="sect">${esc(x.title)}</div><div class="grid">${x.l.map(p=>cardHTML(p)).join('')}</div>`).join('')}
 const pathOf=id=>{const out=[];let c=items.get(id),g=0;while(c&&g++<50){out.unshift(c);c=items.get(c.parent)}return out};
 const depth=id=>id?pathOf(id).length:0;
 function cardHTML(it,showWhere){
@@ -409,7 +435,8 @@ function render(){
  $('#here').textContent=qq?'Resultados da busca':cwd?items.get(cwd)?.name||'':'Meus concursos';
  $('#bFolderTxt').textContent=lvAt(d)[1];$('#bFolder').hidden=!!qq;$('#bUpload').hidden=!!qq||!cwd;
  const pdfs=[...items.values()].filter(i=>i.kind==='pdf'&&i.lastOpened).sort((a,b)=>b.lastOpened-a.lastOpened).slice(0,6);
- $('#recentWrap').hidden=!!(cwd||qq||!pdfs.length);$('#recent').innerHTML=pdfs.map(p=>cardHTML(p,true)).join('');
+ const off=!navigator.onLine,saved=[...items.values()].filter(i=>i.kind==='pdf'&&cachedPdfs.has(i.file));
+ const home=off?saved:pdfs;$('#recentWrap').hidden=!!(cwd||qq||!home.length);$('#recentTitle').textContent=off?'Disponíveis offline, por matéria':'Continuar estudando, por matéria';$('#recent').innerHTML=home.length?grouped(home):'';
  if(qq){const list=[...items.values()].filter(i=>i.name.toLowerCase().includes(qq)).sort((a,b)=>coll.compare(a.name,b.name));
   $('#list').innerHTML=list.length?`<div class="grid">${list.map(i=>cardHTML(i,true)).join('')}</div>`:'<p style="color:var(--soft)">Nada encontrado.</p>';return}
  const list=kids(cwd);
@@ -419,7 +446,7 @@ function render(){
   :`<div class="empty"><h3>${d===1?'Adicione as matérias':d===2?'Adicione os assuntos':'Adicione seus PDFs'}</h3><p>${d===1?'Crie uma matéria para cada disciplina do edital, como “Processo Penal”.':d===2?'Crie um assunto para cada tópico da matéria, ou adicione PDFs aqui mesmo.':'Adicione os PDFs deste assunto. Você também pode arrastá-los para cá.'}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="folder">${esc(btn)}</button><button class="btn pri" data-act="upload">Adicionar PDF</button></div></div>`;return}
  const f=list.filter(i=>i.kind==='folder'),p=list.filter(i=>i.kind==='pdf');const lvl=lvAt(d)[0];
  const plural={Concurso:'Concursos','Matéria':'Matérias',Assunto:'Assuntos',Pasta:'Pastas'}[lvl];
- $('#list').innerHTML=(f.length?`<div class="sect">${plural}</div><div class="grid">${f.map(i=>cardHTML(i)).join('')}</div>`:'')+(p.length?`<div class="sect">PDFs</div><div class="grid">${p.map(i=>cardHTML(i)).join('')}</div>`:'');
+ let pos=0;$('#list').innerHTML=(f.length?`<div class="sect">${plural}</div><div class="grid">${f.map(i=>cardHTML(i)).join('')}</div>`:'')+(p.length?`<div class="sect">PDFs</div><div class="grid">${p.map(i=>cardHTML(i).replace('<div class="nm">',()=>'<div class="nm">'+(++pos)+'. ')).join('')}</div>`:'');
 }
 $('#q').addEventListener('input',render);
 document.addEventListener('click',e=>{
@@ -456,6 +483,7 @@ async function newFolder(){const[,btn,ex]=lvAt(depth(cwd));const r=await dialog(
 async function itemMenu(id){const it=items.get(id);if(!it)return;
  const opts=[{label:'Renomear',f:rename},{label:'Mover para…',f:move},{label:it.kind==='pdf'?'Deixar disponível offline':'Deixar tudo disponível offline',f:makeOffline}];
  if(it.kind==='pdf')opts.push({label:'Baixar PDF com marcações',f:()=>exportPdf(it.id)});
+ if(it.kind==='pdf')opts.push({label:'Estudar antes (subir na ordem)',f:x=>reorder(x,-1)},{label:'Estudar depois (descer na ordem)',f:x=>reorder(x,1)});
  opts.push({label:'Excluir',danger:true,f:remove});
  const r=await dialog({title:it.name,menu:opts,cancel:'Fechar'});if(r!=null)opts[r].f(it)}
 async function rename(it){const r=await dialog({title:'Renomear',fields:[{label:'Nome',value:it.name}],ok:'Salvar'});const n=r?.[0]?.trim();if(!n)return;putItem({...it,name:n.slice(0,160)});render()}
